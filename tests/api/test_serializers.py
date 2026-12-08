@@ -1,5 +1,6 @@
-import pytest
 import math
+
+import pytest
 
 from route_analysis.api.serializers import (
     RouteAnalysisRequestSerializer,
