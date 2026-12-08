@@ -1,5 +1,5 @@
+from datetime import datetime
 from dataclasses import dataclass
-
 
 @dataclass(frozen=True)
 class RouteCoordinate:
@@ -29,3 +29,12 @@ class NormalizedRoute:
     coordinates: tuple[RouteCoordinate, ...]
     progress: tuple[RouteProgressPoint, ...]
     sections: tuple[RouteSection, ...]
+
+@dataclass(frozen=True)
+class RouteCheckpoint:
+    checkpoint_index: int
+    distance_in_meters: float
+    latitude: float
+    longitude: float
+    travel_time_in_seconds: float
+    estimated_arrival_time: datetime
