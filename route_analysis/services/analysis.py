@@ -9,7 +9,10 @@ from route_analysis.clients.open_meteo import (
     OpenMeteoResponseError,
 )
 from route_analysis.clients.tomtom import TomTomRoutingClient
-from route_analysis.clients.tomtom_normalizer import normalize_tomtom_route
+from route_analysis.clients.tomtom_normalizer import (
+    TomTomNormalizationError,
+    normalize_tomtom_route,
+)
 from route_analysis.domain.forecast import (
     CheckpointForecast,
     match_checkpoint_forecasts,
@@ -112,11 +115,17 @@ class RouteAnalysisService:
         for index, raw_route in enumerate(raw_routes, start=1):
             normalized_route = normalize_tomtom_route(raw_route)
 
-            checkpoints = generate_route_checkpoints(
-                route=normalized_route,
-                departure_time=departure_time,
-                sampling_interval_miles=sampling_interval_miles,
-            )
+            try:
+                checkpoints = generate_route_checkpoints(
+                    route=normalized_route,
+                    departure_time=departure_time,
+                    sampling_interval_miles=sampling_interval_miles,
+                )
+            except ValueError as exc:
+                raise TomTomNormalizationError(
+                    "TomTom route data could not be converted "
+                    "into valid checkpoints."
+                ) from exc
 
             route_data.append(
                 (

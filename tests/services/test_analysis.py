@@ -7,6 +7,9 @@ import pytest
 from route_analysis.clients.open_meteo import (
     OpenMeteoRequestError,
 )
+from route_analysis.clients.tomtom_normalizer import (
+    TomTomNormalizationError,
+)
 from route_analysis.domain.route import RouteCheckpoint
 from route_analysis.domain.route_recommendation import (
     RecommendationStatus,
@@ -327,6 +330,28 @@ def test_analyze_passes_cargo_weight_to_checkpoint_matching():
 
         for forecast_call in mocks["match_forecasts"].call_args_list:
             assert forecast_call.kwargs["load_weight_lbs"] == 35_000
+
+    finally:
+        stop_domain_mocks(mocks)
+
+
+def test_analyze_converts_invalid_checkpoint_geometry_to_normalization_error():
+    service, _, _ = make_service()
+    mocks = configure_domain_mocks()
+
+    mocks["generate_checkpoints"].side_effect = ValueError(
+        "Progress data does not cover the complete route geometry."
+    )
+
+    try:
+        with pytest.raises(
+            TomTomNormalizationError,
+            match="could not be converted into valid checkpoints",
+        ):
+            service.analyze(REQUEST_DATA)
+
+        mocks["normalize_route"].assert_called_once()
+        mocks["generate_checkpoints"].assert_called_once()
 
     finally:
         stop_domain_mocks(mocks)

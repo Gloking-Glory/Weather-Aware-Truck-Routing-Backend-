@@ -5,7 +5,11 @@ from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from route_analysis.clients.open_meteo import (
+    OpenMeteoConfigurationError,
+)
 from route_analysis.clients.tomtom import (
+    TomTomConfigurationError,
     TomTomRequestError,
     TomTomResponseError,
 )
@@ -214,3 +218,68 @@ def test_route_analysis_rejects_get_request(api_client):
     response = api_client.get("/api/v1/routes/analyze/")
 
     assert response.status_code == status.HTTP_405_METHOD_NOT_ALLOWED
+
+@pytest.mark.parametrize(
+    ("client_name", "configuration_error"),
+    [
+        (
+            "TomTomRoutingClient",
+            TomTomConfigurationError(
+                "TomTom API key is invalid."
+            ),
+        ),
+        (
+            "OpenMeteoClient",
+            OpenMeteoConfigurationError(
+                "Open-Meteo configuration is invalid."
+            ),
+        ),
+    ],
+)
+@override_settings(TOMTOM_API_KEY="test-tomtom-api-key")
+def test_provider_configuration_failures_return_503(
+    api_client,
+    valid_route_request,
+    monkeypatch,
+    client_name,
+    configuration_error,
+):
+    from route_analysis.api import views
+
+    tomtom_context = MagicMock()
+    tomtom_context.__enter__.return_value = MagicMock()
+
+    if client_name == "OpenMeteoClient":
+        monkeypatch.setattr(
+            views,
+            "TomTomRoutingClient",
+            MagicMock(return_value=tomtom_context),
+        )
+
+    client_factory = MagicMock(side_effect=configuration_error)
+
+    monkeypatch.setattr(
+        views,
+        client_name,
+        client_factory,
+    )
+
+    response = api_client.post(
+        "/api/v1/routes/analyze/",
+        data=valid_route_request,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+
+    assert response.data == {
+        "detail": (
+            "Route analysis is temporarily unavailable. "
+            "Please try again."
+        )
+    }
+
+    assert str(configuration_error) not in str(response.data)
+
+    if client_name == "OpenMeteoClient":
+        tomtom_context.__exit__.assert_called_once()
