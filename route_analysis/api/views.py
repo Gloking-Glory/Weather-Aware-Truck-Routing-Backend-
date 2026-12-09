@@ -9,8 +9,12 @@ from route_analysis.api.response_mapping import (
     serialize_route_analysis_result,
 )
 from route_analysis.api.serializers import RouteAnalysisRequestSerializer
-from route_analysis.clients.open_meteo import OpenMeteoClient
+from route_analysis.clients.open_meteo import (
+    OpenMeteoClient,
+    OpenMeteoConfigurationError,
+)
 from route_analysis.clients.tomtom import (
+    TomTomConfigurationError,
     TomTomRequestError,
     TomTomResponseError,
     TomTomRoutingClient,
@@ -59,11 +63,31 @@ def analyze_route(request):
         return Response(response_data, status=status.HTTP_200_OK)
 
     except (
+        TomTomConfigurationError,
+        OpenMeteoConfigurationError,
+    ):
+        logger.exception(
+            "Route analysis failed due to provider configuration."
+        )
+
+        return Response(
+            {
+                "detail": (
+                    "Route analysis is temporarily unavailable. "
+                    "Please try again."
+                )
+            },
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    except (
         TomTomRequestError,
         TomTomResponseError,
         TomTomNormalizationError,
     ):
-        logger.exception("Route analysis failed during TomTom processing.")
+        logger.exception(
+            "Route analysis failed during TomTom processing."
+        )
 
         return Response(
             {
