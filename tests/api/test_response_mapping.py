@@ -17,6 +17,7 @@ from route_analysis.domain.route import (
     NormalizedRoute,
     RouteCheckpoint,
     RouteCoordinate,
+    RouteProgressPoint,
 )
 from route_analysis.domain.route_recommendation import (
     RecommendationStatus,
@@ -121,7 +122,10 @@ def make_result() -> RouteAnalysisResult:
         distance_in_meters=1_609.344,
         travel_time_in_seconds=3_600,
         coordinates=(origin, destination),
-        progress=(),
+        progress=(
+            RouteProgressPoint(0, 0, 0),
+            RouteProgressPoint(1, 1_609.344, 3_600),
+        ),
         sections=(),
     )
 
@@ -222,9 +226,31 @@ def test_serialize_route_analysis_result_returns_api_contract():
 
     segment = route["risk_segments"][0]
 
+    assert segment["id"] == "route-1-segment-0"
+    assert segment["start_checkpoint_index"] == 0
+    assert segment["end_checkpoint_index"] == 1
+    assert segment["geometry"] == {
+        "type": "LineString",
+        "coordinates": [
+            [3.3792, 6.5244],
+            [3.947, 7.3775],
+        ],
+    }
+
     assert segment["risk_level"] == "LOW"
     assert segment["assessment_status"] == "COMPLETE"
-    assert segment["forecasts"][0]["risk_level"] == "LOW"
+    
+    forecast = segment["forecasts"][0]
+
+    assert forecast["forecast_hour"] == 0
+    assert forecast["estimated_time"] == (
+        "2026-12-10T08:00:00+00:00"
+    )
+    assert forecast["sample_time"] == (
+        "2026-12-10T08:00:00+00:00"
+    )
+    assert forecast["risk_level"] == "LOW"
+    assert forecast["assessment_status"] == "COMPLETE"
 
     checkpoint = route["checkpoints"][0]
 

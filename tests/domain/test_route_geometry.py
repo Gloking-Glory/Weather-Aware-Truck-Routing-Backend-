@@ -9,6 +9,7 @@ from route_analysis.domain.route import (
 )
 from route_analysis.domain.route_geometry import (
     METERS_PER_MILE,
+    extract_route_segment_coordinates,
     generate_route_checkpoints,
     haversine_distance_meters,
 )
@@ -267,4 +268,119 @@ def test_rejects_progress_that_does_not_start_at_zero(
             invalid_route,
             DEPARTURE_TIME,
             25,
+        )
+
+
+def test_extracts_complete_route_geometry_with_geojson_coordinate_order():
+    route = NormalizedRoute(
+        distance_in_meters=2_000,
+        travel_time_in_seconds=1_200,
+        coordinates=(
+            RouteCoordinate(0, 0),
+            RouteCoordinate(0, 1),
+            RouteCoordinate(0, 2),
+        ),
+        progress=(
+            RouteProgressPoint(0, 0, 0),
+            RouteProgressPoint(2, 2_000, 1_200),
+        ),
+        sections=(),
+    )
+
+    coordinates = extract_route_segment_coordinates(
+        route,
+        0,
+        2_000,
+    )
+
+    assert coordinates == [
+        [0, 0],
+        [1, 0],
+        [2, 0],
+    ]
+
+
+def test_interpolates_segment_boundaries_and_preserves_middle_vertices():
+    route = NormalizedRoute(
+        distance_in_meters=2_000,
+        travel_time_in_seconds=1_200,
+        coordinates=(
+            RouteCoordinate(0, 0),
+            RouteCoordinate(0, 1),
+            RouteCoordinate(0, 2),
+        ),
+        progress=(
+            RouteProgressPoint(0, 0, 0),
+            RouteProgressPoint(2, 2_000, 1_200),
+        ),
+        sections=(),
+    )
+
+    coordinates = extract_route_segment_coordinates(
+        route,
+        500,
+        1_500,
+    )
+
+    assert coordinates[0] == pytest.approx([0.5, 0])
+    assert coordinates[1] == pytest.approx([1, 0])
+    assert coordinates[2] == pytest.approx([1.5, 0])
+
+
+def test_adjacent_segments_share_the_same_boundary_coordinate():
+    route = NormalizedRoute(
+        distance_in_meters=2_000,
+        travel_time_in_seconds=1_200,
+        coordinates=(
+            RouteCoordinate(0, 0),
+            RouteCoordinate(0, 1),
+            RouteCoordinate(0, 2),
+        ),
+        progress=(
+            RouteProgressPoint(0, 0, 0),
+            RouteProgressPoint(2, 2_000, 1_200),
+        ),
+        sections=(),
+    )
+
+    first_segment = extract_route_segment_coordinates(
+        route,
+        0,
+        1_000,
+    )
+    second_segment = extract_route_segment_coordinates(
+        route,
+        1_000,
+        2_000,
+    )
+
+    assert first_segment[-1] == pytest.approx(
+        second_segment[0]
+    )
+    assert first_segment[0] == [0, 0]
+    assert second_segment[-1] == [2, 0]
+
+
+@pytest.mark.parametrize(
+    ("start_distance", "end_distance"),
+    [
+        (-1, 500),
+        (500, 120_001),
+        (1_000, 1_000),
+        (1_500, 500),
+        (float("nan"), 1_000),
+        (0, float("inf")),
+        (True, 1_000),
+    ],
+)
+def test_rejects_invalid_segment_distance_ranges(
+    normalized_route,
+    start_distance,
+    end_distance,
+):
+    with pytest.raises(ValueError):
+        extract_route_segment_coordinates(
+            normalized_route,
+            start_distance,
+            end_distance,
         )
