@@ -225,6 +225,79 @@ def _interpolate_checkpoint(
     )
 
 
+def extract_route_segment_coordinates(
+    route: NormalizedRoute,
+    start_distance_in_meters: float,
+    end_distance_in_meters: float,
+) -> list[list[float]]:
+    """
+    Extract a section of the original route geometry by distance.
+
+    The returned coordinates use GeoJSON order: [longitude, latitude].
+    Exact boundary coordinates are interpolated where necessary, while
+    original route vertices between the boundaries are preserved.
+    """
+
+    for distance in (
+        start_distance_in_meters,
+        end_distance_in_meters,
+    ):
+        if (
+            isinstance(distance, bool)
+            or not isinstance(distance, (int, float))
+            or not math.isfinite(distance)
+        ):
+            raise ValueError(
+                "Segment distances must be finite numbers."
+            )
+
+    if (
+        start_distance_in_meters < 0
+        or end_distance_in_meters > route.distance_in_meters
+        or start_distance_in_meters >= end_distance_in_meters
+    ):
+        raise ValueError(
+            "Segment distances must define a valid range within the route."
+        )
+
+    point_values = _interpolate_progress_across_geometry(route)
+
+    start_latitude, start_longitude, _ = _interpolate_checkpoint(
+        route,
+        point_values,
+        start_distance_in_meters,
+    )
+    end_latitude, end_longitude, _ = _interpolate_checkpoint(
+        route,
+        point_values,
+        end_distance_in_meters,
+    )
+
+    segment_coordinates = [
+        [start_longitude, start_latitude],
+    ]
+
+    for coordinate, (distance, _) in zip(
+        route.coordinates,
+        point_values,
+        strict=True,
+    ):
+        if (
+            start_distance_in_meters
+            < distance
+            < end_distance_in_meters
+        ):
+            segment_coordinates.append(
+                [coordinate.longitude, coordinate.latitude]
+            )
+
+    segment_coordinates.append(
+        [end_longitude, end_latitude]
+    )
+
+    return segment_coordinates
+
+
 def generate_route_checkpoints(
     route: NormalizedRoute,
     departure_time: datetime,

@@ -1,6 +1,9 @@
 from route_analysis.domain.risk import WeatherRiskAssessment
 from route_analysis.domain.route import NormalizedRoute, RouteCheckpoint
-from route_analysis.domain.route_geometry import METERS_PER_MILE
+from route_analysis.domain.route_geometry import (
+    METERS_PER_MILE,
+    extract_route_segment_coordinates,
+)
 from route_analysis.domain.route_recommendation import (
     RouteRecommendation,
 )
@@ -132,6 +135,53 @@ def _serialize_checkpoint(
     }
 
 
+def _serialize_risk_segment(
+    segment: RouteRiskSegment,
+    checkpoint_forecasts: tuple[CheckpointForecast, ...],
+    normalized_route: NormalizedRoute,
+    route_id: str,
+    segment_index: int,
+) -> dict:
+    """Serialize one route segment, its geometry and hourly risk forecast."""
+
+    start_forecast = checkpoint_forecasts[
+        segment.start_checkpoint_index
+    ]
+
+    start_distance_in_meters = (
+        segment.start_distance_miles * METERS_PER_MILE
+    )
+    end_distance_in_meters = (
+        segment.end_distance_miles * METERS_PER_MILE
+    )
+
+    return {
+        "id": f"{route_id}-segment-{segment_index}",
+        "start_checkpoint_index": segment.start_checkpoint_index,
+        "end_checkpoint_index": segment.end_checkpoint_index,
+        "start_distance_miles": segment.start_distance_miles,
+        "end_distance_miles": segment.end_distance_miles,
+        "distance_miles": segment.distance_miles,
+        "geometry": {
+            "type": "LineString",
+            "coordinates": extract_route_segment_coordinates(
+                normalized_route,
+                start_distance_in_meters,
+                end_distance_in_meters,
+            ),
+        },
+        "risk_level": (
+            segment.risk_level.value
+            if segment.risk_level is not None
+            else None
+        ),
+        "assessment_status": segment.assessment_status.value,
+        "forecasts": _serialize_risk_segment_forecasts(
+            start_forecast
+        ),
+    }
+
+
 def _serialize_risk_segment_forecasts(
     checkpoint_forecast: CheckpointForecast,
 ) -> list[dict]:
@@ -156,34 +206,6 @@ def _serialize_risk_segment_forecasts(
         }
         for item in checkpoint_forecast.forecasts
     ]
-
-
-def _serialize_risk_segment(
-    segment: RouteRiskSegment,
-    checkpoint_forecasts: tuple[CheckpointForecast, ...],
-) -> dict:
-    """Serialize one route segment and its hourly risk forecast."""
-
-    start_forecast = checkpoint_forecasts[
-        segment.start_checkpoint_index
-    ]
-
-    return {
-        "start_checkpoint_index": segment.start_checkpoint_index,
-        "end_checkpoint_index": segment.end_checkpoint_index,
-        "start_distance_miles": segment.start_distance_miles,
-        "end_distance_miles": segment.end_distance_miles,
-        "distance_miles": segment.distance_miles,
-        "risk_level": (
-            segment.risk_level.value
-            if segment.risk_level is not None
-            else None
-        ),
-        "assessment_status": segment.assessment_status.value,
-        "forecasts": _serialize_risk_segment_forecasts(
-            start_forecast
-        ),
-    }
 
 
 def _serialize_risk_summary(
@@ -237,17 +259,22 @@ def _serialize_route(
         ),
         "risk_segments": [
             _serialize_risk_segment(
-                segment,
-                route.checkpoint_forecasts,
+                segment=segment,
+                checkpoint_forecasts=route.checkpoint_forecasts,
+                normalized_route=normalized_route,
+                route_id=route.route_id,
+                segment_index=index,
             )
-            for segment in route.risk_analysis.segments
+            for index, segment in enumerate(
+                route.risk_analysis.segments
+            )
         ],
         "checkpoints": [
             _serialize_checkpoint(checkpoint, forecast)
             for checkpoint, forecast in zip(
                 route.checkpoints,
                 route.checkpoint_forecasts,
-                strict=True
+                strict=True,
             )
         ],
     }
