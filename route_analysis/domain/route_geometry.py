@@ -251,6 +251,25 @@ def extract_route_segment_coordinates(
                 "Segment distances must be finite numbers."
             )
 
+    # Normalise negligible floating-point differences at route boundaries.
+    # Segment distances are converted from metres to miles and back during
+    # response serialization, which can introduce tiny rounding differences.
+    if math.isclose(
+        start_distance_in_meters,
+        0.0,
+        rel_tol=0.0,
+        abs_tol=1e-6,
+    ):
+        start_distance_in_meters = 0.0
+
+    if math.isclose(
+        end_distance_in_meters,
+        route.distance_in_meters,
+        rel_tol=1e-12,
+        abs_tol=1e-6,
+    ):
+        end_distance_in_meters = route.distance_in_meters
+
     if (
         start_distance_in_meters < 0
         or end_distance_in_meters > route.distance_in_meters
