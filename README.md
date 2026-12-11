@@ -4,17 +4,25 @@ A Django REST API that evaluates weather-related driving risks across alternativ
 
 The backend combines truck-routing data from the [TomTom Routing API](https://developer.tomtom.com/routing-api/documentation/routing/calculate-route) with hourly weather forecasts from [Open-Meteo](https://open-meteo.com/). It generates checkpoints along each route, estimates arrival times, matches those times to weather forecasts, classifies weather risks, and calculates route-level risk summaries.
 
-The application is deployed on Vercel and provides the API used by the Weather-Aware Truck Routing frontend.
+The backend powers the [Weather-Aware Truck Routing frontend](https://github.com/Gloking-Glory/Weather-Aware-Truck-Routing), which is deployed and connected to the production API.
 
-## Live API
+## Live application and API
 
 | Resource | URL |
 | --- | --- |
+| Production frontend | [Weather-Aware Truck Routing](https://weather-aware-truck-routing-web.vercel.app/) |
 | Backend base URL | <https://weather-aware-truck-routing-backend.vercel.app> |
 | Health check | <https://weather-aware-truck-routing-backend.vercel.app/api/v1/health/> |
 | Route analysis | `POST /api/v1/routes/analyze/` |
 
-The health endpoint returns the service status. It does not verify that external routing and weather providers are available.
+The health endpoint confirms that the API is responding. It does not independently verify that TomTom or Open-Meteo is available.
+
+## Repositories
+
+| Project | Repository |
+| --- | --- |
+| Frontend | [Weather-Aware Truck Routing](https://github.com/Gloking-Glory/Weather-Aware-Truck-Routing) |
+| Backend | [Weather-Aware Truck Routing Backend](https://github.com/Gloking-Glory/Weather-Aware-Truck-Routing-Backend-) |
 
 ## Features
 
@@ -105,15 +113,33 @@ Weather-Aware-Truck-Routing-Backend/
 │   │   ├── route_recommendation.py
 │   │   ├── route_risk.py
 │   │   └── weather.py
-|   ├── services/
-│   │   ├── analysis.py
 │   ├── migrations/
-│   └── models.py
+│   │   └── __init__.py
+│   ├── services/
+│   │   └── analysis.py
+│   ├── admin.py
+│   ├── apps.py
+│   ├── models.py
+│   ├── tests.py
+│   └── views.py
 ├── tests/
 │   ├── api/
+│   │   ├── test_response_mapping.py
+│   │   ├── test_serializers.py
+│   │   └── test_views.py
 │   ├── clients/
+│   │   ├── test_open_meteo.py
+│   │   ├── test_tomtom.py
+│   │   └── test_tomtom_normalizer.py
 │   ├── domain/
+│   │   ├── test_forecast.py
+│   │   ├── test_risk.py
+│   │   ├── test_route_geometry.py
+│   │   ├── test_route_recommendation.py
+│   │   ├── test_route_risk.py
+│   │   └── test_weather.py
 │   └── services/
+│       └── test_analysis.py
 ├── weather_aware_truck_routing/
 │   ├── settings.py
 │   ├── urls.py
@@ -214,7 +240,13 @@ Important configuration details:
 
 Keep `.env` out of version control. Never commit real API keys or production secrets.
 
-### 5. Run the development server
+### 5. Apply Django migrations
+
+```powershell
+python manage.py migrate
+```
+
+### 6. Run the development server
 
 ```powershell
 python manage.py runserver
@@ -226,7 +258,7 @@ The API will be available at:
 http://127.0.0.1:8000
 ```
 
-### 6. Run the health check
+### 7. Run the health check
 
 Open:
 
@@ -284,13 +316,13 @@ Calculates available truck routes and evaluates weather-related risks along each
     "latitude": 7.3775,
     "longitude": 3.947
   },
-  "departure_time": "2027-01-01T08:00:00+01:00",
+  "departure_time": "2026-12-15T08:00:00+01:00",
   "load_weight_lbs": 25000,
   "sampling_interval_miles": 25
 }
 ```
 
-The locations and departure time are illustrative. Submit valid coordinates and a timezone-aware departure time appropriate to the journey.
+The locations and departure time are illustrative. Submit valid coordinates and a timezone-aware departure time appropriate to the journey. A valid request does not guarantee that Open-Meteo will provide all forecast samples for the requested journey period. See [Forecast matching and availability](#forecast-matching-and-availability).
 
 #### Request fields
 
@@ -316,6 +348,8 @@ Additional validation rules:
 - Departure time must be timezone-aware. Examples include `Z` and `+01:00`.
 - Unknown request fields are rejected.
 - Sampling intervals outside `10`, `25`, and `50` miles are rejected.
+
+The serializer does not enforce a maximum or minimum departure date based on Open-Meteo's forecast coverage. Date acceptance is request validation; forecast availability is determined separately by the data returned by the provider.
 
 #### Successful response
 
@@ -516,6 +550,21 @@ This gives up to 49 expected hourly forecast samples per checkpoint:
 - Forecast hour `1` represents one hour after arrival.
 - Forecast hour `48` represents 48 hours after arrival.
 
+**Accepting a departure date does not guarantee that Open-Meteo can supply all the requested forecast hours.**
+
+The request serializer checks that `departure_time` is a valid timezone-aware datetime. It does not check whether the selected date falls within Open-Meteo's available forecast period.
+
+The Open-Meteo client requests hourly data for the calculated journey window. The actual data returned depends on the provider's available forecasts for the requested dates and locations. The provider may not return every expected hour.
+
+Consequently:
+
+- A valid route-analysis request may have incomplete weather coverage.
+- A checkpoint can have a `PARTIAL` or `UNAVAILABLE` forecast status.
+- A route can return successfully without being eligible for a recommendation.
+- The frontend should use the returned assessment and recommendation statuses rather than assume that an accepted departure date means complete forecast coverage.
+
+The application does not hard-code a guaranteed forecast horizon. Availability is determined by the provider response.
+
 ### Hourly matching
 
 Checkpoint arrival times are rounded up to the next UTC hour for forecast matching.
@@ -692,14 +741,19 @@ Official documentation: [Open-Meteo Forecast API](https://open-meteo.com/en/docs
 | `400 Bad Request` | Request validation failed. |
 | `502 Bad Gateway` | TomTom request, response, or route normalization failed. |
 | `503 Service Unavailable` | Required provider configuration is unavailable. |
+| `500 Internal Server Error` | An unexpected, unhandled server-side error occurred while processing the request. |
 
 Validation errors return field-specific details.
 
 Provider configuration and TomTom processing failures return a generic error response rather than exposing internal provider details.
 
+An HTTP `500` indicates that the backend encountered an unexpected error it did not handle through its normal error responses. It is different from the expected provider failures handled by the application.
+
+For unexpected `500` responses, check the backend deployment logs for the underlying exception. The API does not expose internal exception details in its production response.
+
 ### Weather provider statuses
 
-Weather retrieval failures are represented separately in the successful route-analysis response when route calculation itself succeeds.
+Expected Open-Meteo retrieval failures are handled by the route-analysis service and represented separately in the successful route-analysis response when route calculation itself succeeds.
 
 | Status | Meaning |
 | --- | --- |
@@ -791,13 +845,19 @@ ALLOWED_HOSTS=weather-aware-truck-routing-backend.vercel.app
 
 `CORS_ALLOWED_ORIGINS` must contain the actual frontend deployment origin, not the backend URL. Include the scheme and do not add a trailing path.
 
-For example, a frontend origin has the form:
+The production frontend origin is:
 
 ```text
-https://your-frontend-domain.example
+https://weather-aware-truck-routing-web.vercel.app
 ```
 
-Replace the example with the actual deployed frontend origin.
+Configure it in Vercel as:
+
+```env
+CORS_ALLOWED_ORIGINS=https://weather-aware-truck-routing-web.vercel.app
+```
+
+If additional frontend deployment origins are used, include them as comma-separated values.
 
 ### Production security
 
@@ -833,7 +893,7 @@ After deployment or a production configuration change:
 4. Confirm that the frontend origin is included in `CORS_ALLOWED_ORIGINS`.
 5. Submit a valid route-analysis request from the frontend.
 6. Confirm that the response contains the expected analysis structure.
-7. Check Vercel logs if the API returns an error.
+7. Check Vercel logs if the API returns an unexpected error.
 
 A successful health check confirms that the API responds. It does not prove that TomTom routing, Open-Meteo forecasts, or a complete route analysis are working.
 
@@ -856,6 +916,7 @@ SQLite should not be treated as persistent storage in a serverless deployment.
 
 - Route calculations depend on TomTom availability and returned route data.
 - Weather assessments depend on the availability and quality of Open-Meteo forecasts.
+- An accepted departure date does not guarantee that the provider can return all expected forecast samples.
 - Missing weather data may prevent a route from being recommended.
 - Forecast availability is limited to the forecast data returned by the provider.
 - Route risk classifications follow the application's defined thresholds and do not guarantee that a route is free from real-world hazards.
