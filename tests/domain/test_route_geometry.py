@@ -384,3 +384,38 @@ def test_rejects_invalid_segment_distance_ranges(
             start_distance,
             end_distance,
         )
+
+
+def test_accepts_destination_distance_with_floating_point_rounding(
+    normalized_route,
+):
+    route_distance = 1_908_758.1779365067
+
+    route = NormalizedRoute(
+        distance_in_meters=route_distance,
+        travel_time_in_seconds=normalized_route.travel_time_in_seconds,
+        coordinates=normalized_route.coordinates,
+        progress=normalized_route.progress,
+        sections=(),
+    )
+
+    # Reproduce the metres -> miles -> metres conversion used by
+    # response_mapping.py when serializing the final risk segment.
+    converted_end_distance = (
+        route_distance / METERS_PER_MILE
+    ) * METERS_PER_MILE
+
+    # Confirm that this value reproduces the floating-point overshoot.
+    assert converted_end_distance > route_distance
+
+    coordinates = extract_route_segment_coordinates(
+        route,
+        0,
+        converted_end_distance,
+    )
+
+    # The final coordinate must still be the actual route destination.
+    assert coordinates[-1] == [
+        route.coordinates[-1].longitude,
+        route.coordinates[-1].latitude,
+    ]
